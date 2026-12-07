@@ -36,8 +36,6 @@ void UOnMUEWC::TryStartFire()
 		}
 }
 
-
-
 UWeaponData* UOnMUEWC::GetWeaponData()
 {
 	return WeaponDefinition;
