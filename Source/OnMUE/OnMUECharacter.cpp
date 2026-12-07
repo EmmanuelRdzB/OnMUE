@@ -11,6 +11,8 @@
 #include "AbilitySystemComponent.h"
 #include "Online/AOnMUEPlayerState.h"
 #include "GameplayTagsManager.h"
+#include "Online/UOnlineAttributeSet.h"
+#include "GameFramework/GameModeBase.h"
 
 #include "GameFramework/CharacterMovementComponent.h"
 #include "DrawDebugHelpers.h"
@@ -18,6 +20,7 @@
 #include "OnMUEPlayerController.h"
 #include "Actors/OnMUEWC.h"
 #include "GameFramework/PlayerState.h"
+#include "kismet/GameplayStatics.h"
 
 
 namespace
@@ -88,6 +91,7 @@ AOnMUECharacter::AOnMUECharacter()
 
 	// Get the saved tag in DeafultGameplaytag.ini
 	SprintingTag = UGameplayTagsManager::Get().RequestGameplayTag(FName("State.Movement.Sprinting"));
+	StunnedTag = UGameplayTagsManager::Get().RequestGameplayTag(FName("State.Debuff.Stunned")); // the new tag to save from DeafultGameplayTag.ini
 }
 
 FVector AOnMUECharacter::GetAimOrigin() const
@@ -98,6 +102,33 @@ FVector AOnMUECharacter::GetAimOrigin() const
 FVector AOnMUECharacter::GetAimDirection() const
 {
 	return GetViewRotation().Vector(); //Returns the pawn ratation
+}
+
+UAbilitySystemComponent* AOnMUECharacter::GetAbilitySystemComponent() const
+{
+	AAOnMUEPlayerState* PS = GetPlayerState<AAOnMUEPlayerState>();
+
+	if (PS)
+	{
+		return PS->GetAbilitySystemComponent();
+	}
+	return nullptr;
+}
+
+void AOnMUECharacter::BroadcastInitialAttributes()
+{
+	if (AAOnMUEPlayerState* PS = GetPlayerState<AAOnMUEPlayerState>())
+	{
+		if(UAbilitySystemComponent* ASC = PS->GetAbilitySystemComponent())
+		{
+			const float CurrentHealth = ASC->GetNumericAttribute(UUOnlineAttributeSet::GetHealthAttribute());
+			const float CurrentMaxHealth = ASC->GetNumericAttribute(UUOnlineAttributeSet::GetMaxHealthAttribute());
+			const float CurrentArmor = ASC->GetNumericAttribute(UUOnlineAttributeSet::GetArmorAttribute());
+
+		OnHealthChanged.Broadcast(CurrentHealth, CurrentMaxHealth);
+			OnArmorChanged.Broadcast(CurrentArmor, 100.f);
+		}
+	}
 }
 
 void AOnMUECharacter::BeginPlay()
@@ -156,10 +187,52 @@ void AOnMUECharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 		EnhancedInputComponent->BindAction(SprintInputAction, ETriggerEvent::Triggered, this, &AOnMUECharacter::StartSprinting);
 		EnhancedInputComponent->BindAction(SprintInputAction, ETriggerEvent::Completed, this, &AOnMUECharacter::StopSprinting);
 
+
+		//Fire
+		EnhancedInputComponent->BindAction(MeleeAction, ETriggerEvent::Triggered, this , &AOnMUECharacter::DoMelee);
 	}
 	else
 	{
 		UE_LOG(LogOnMUE, Error, TEXT("'%s' Failed to find an Enhanced Input Component! This template is built to use the Enhanced Input system. If you intend to use the legacy system, then you will need to update this C++ file."), *GetNameSafe(this));
+	}
+}
+
+void AOnMUECharacter::RespawnPlayer()
+{
+
+	if (!HasAuthority()) return;
+
+	AController* SavedController = GetController();
+
+	//Attributes
+	ResetAttributesForRespawn();
+
+	//Destroy the last Pawn
+	DetachFromControllerPendingDestroy();
+	Destroy();
+
+	//Ask GameMode to Create a new pawn
+	if (SavedController && GetWorld()->GetAuthGameMode())
+	{
+		GetWorld()->GetAuthGameMode()->RestartPlayer(SavedController);
+	}
+	
+}
+
+void AOnMUECharacter::ResetAttributesForRespawn()
+{
+	if (AAOnMUEPlayerState* OnlinePS = GetPlayerState<AAOnMUEPlayerState>())
+	{
+		if (UAbilitySystemComponent* ASC = OnlinePS->GetAbilitySystemComponent())
+		{
+			//Remove dead tag
+			ASC->RemoveLooseGameplayTag(FGameplayTag::RequestGameplayTag(FName("State.Status.Dead")));
+
+			//Restore Health
+			const float MaxHP = ASC->GetNumericAttribute(UUOnlineAttributeSet::GetMaxHealthAttribute());
+			ASC->SetNumericAttributeBase(UUOnlineAttributeSet::GetHealthAttribute(), MaxHP);
+			ASC->SetNumericAttributeBase(UUOnlineAttributeSet::GetArmorAttribute(), 20.0f);
+		}
 	}
 }
 
@@ -168,6 +241,7 @@ void AOnMUECharacter::OnRep_PlayerState()
 	Super::OnRep_PlayerState();
 
 	InitAbilityActorInfo();
+	BroadcastInitialAttributes();
 	
 }
 
@@ -176,6 +250,7 @@ void AOnMUECharacter::PossessedBy(AController* NewController)
 	Super::PossessedBy(NewController);
 
 	InitAbilityActorInfo();
+	BroadcastInitialAttributes();
 
 }
 
@@ -193,12 +268,89 @@ void AOnMUECharacter::InitAbilityActorInfo()
 		{
 			// Get Owner and Avatar
 			ASC->InitAbilityActorInfo(OnlinePS, this);
+			BindAttributeCallbacks(ASC);
 
+			//-------------------
+			if (HasAuthority() || IsValid(ASC))
+			{
+				for (TSubclassOf<UGameplayAbility> AbilityClass: DefaultAbilities)
+				{
+					if (AbilityClass)
+					{
+						FGameplayAbilitySpec AbilitySpec(AbilityClass, 1, INDEX_NONE, this);
+						ASC->GiveAbility(AbilitySpec);
+					}
+				}
+			}
+			//--------------------
+			UAbilitySystemComponent* AbilitySystemComponent = ASC;
 			//AbilitySystemComponent =  ASC;
 		}
 	}
 
 	
+}
+
+void AOnMUECharacter::ToggleStun(bool bIsStunned)
+{
+	if (AAOnMUEPlayerState* OnlinePS = GetPlayerState<AAOnMUEPlayerState>())
+	{
+		if (UAbilitySystemComponent* ASC = OnlinePS->GetAbilitySystemComponent())
+		{
+			if (bIsStunned)
+			{
+				//Ask ff the tag was already added 
+				if (!ASC->HasMatchingGameplayTag(StunnedTag))
+				{
+					//If the tag wasn't added then add it
+					ASC->AddLooseGameplayTag(StunnedTag);
+				}
+			}
+			else
+			{
+				//If the tag was added then remove it
+				ASC->RemoveLooseGameplayTag(StunnedTag);
+			}
+		}
+	}
+}
+
+void AOnMUECharacter::HandleDeath()
+{
+
+	// Block more deaths
+
+	if (!HasAuthority() || bIsDead) return;
+
+	if (AAOnMUEPlayerState* OnlinePS = GetPlayerState<AAOnMUEPlayerState>())
+	{
+		if (UAbilitySystemComponent* ASC = OnlinePS->GetAbilitySystemComponent())
+		{
+			// Cancel the abilities
+			ASC->CancelAllAbilities();
+			// Add the dead tag
+			ASC->AddLooseGameplayTag(FGameplayTag::RequestGameplayTag(FName("State.Status.Dead")));
+
+			if (WeaponComponent)
+			{
+				WeaponComponent -> clearGrantedWeaponAbilities();
+			}
+		}
+	}
+	//Replicated Effects
+	Multicast_OnDeath();
+	GetWorldTimerManager().SetTimer(RespawnTimerHandle, this, &AOnMUECharacter::RespawnPlayer, RespawnDelay, false);
+	
+}
+
+void AOnMUECharacter::Multicast_OnDeath_Implementation()
+{
+	GetCharacterMovement()->DisableMovement();
+	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	GetMesh()->SetCollisionProfileName(TEXT("Ragdoll"));
+	GetMesh()->SetSimulatePhysics(true);
+
 }
 
 
@@ -256,10 +408,26 @@ void AOnMUECharacter::DoJumpEnd()
 
  void AOnMUECharacter::DoFire()
 {
-	if (WeaponComponent)
+
+	if (AAOnMUEPlayerState* OnlinePS = GetPlayerState<AAOnMUEPlayerState>())
+	{
+		if (UAbilitySystemComponent* ASC = OnlinePS->GetAbilitySystemComponent())
+		{
+			//Ask if the player is stunned.
+			if (ASC->HasMatchingGameplayTag(StunnedTag))
+			{
+				return;
+			}
+			FGameplayTag ActionSprintTag = FGameplayTag::RequestGameplayTag("Ability.Action.Shoot");
+
+			//The client ask if to activate ability with the corresponding tag.
+			ASC->TryActivateAbilitiesByTag(FGameplayTagContainer(ActionSprintTag));
+		}
+	}
+	/*if (WeaponComponent)
 	{
 		WeaponComponent->TryStartFire();
-	}
+	}*/
 }
 
 void AOnMUECharacter::StartSprinting()
@@ -268,10 +436,15 @@ void AOnMUECharacter::StartSprinting()
 	{
 		if (UAbilitySystemComponent* ASC = OnlinePS->GetAbilitySystemComponent())
 		{
-			if (!HasStateTag(SprintingTag))
+			//Ask if the player is stunned.
+			if (ASC->HasMatchingGameplayTag(StunnedTag))
 			{
-				ASC->AddLooseGameplayTag(SprintingTag);
+				return;
 			}
+			FGameplayTag ActionSprintTag = FGameplayTag::RequestGameplayTag("Ability.Action.Sprint");
+
+			//The client ask if to activate ability with the corresponding tag.
+			ASC->TryActivateAbilitiesByTag(FGameplayTagContainer(ActionSprintTag));
 		}
 	}
 }
@@ -283,7 +456,30 @@ void AOnMUECharacter::StopSprinting()
 		UAbilitySystemComponent* ASC = OnlinePS->GetAbilitySystemComponent();
 		if (ASC)
 		{
-			ASC->RemoveLooseGameplayTag(SprintingTag);
+			FGameplayTag ActionSprintTag = FGameplayTag::RequestGameplayTag(FName("Ability.Action.Sprint"));
+			FGameplayTagContainer SprintTags(ActionSprintTag);
+
+			//Cancel the ability
+			ASC->CancelAbilities(&SprintTags);
+		}
+	}
+}
+
+void AOnMUECharacter::DoMelee()
+{
+	if (AAOnMUEPlayerState* OnlinePS = GetPlayerState<AAOnMUEPlayerState>())
+	{
+		if (UAbilitySystemComponent* ASC = OnlinePS->GetAbilitySystemComponent())
+		{
+			//Ask if the player is stunned.
+			if (ASC->HasMatchingGameplayTag(StunnedTag))
+			{
+				return;
+			}
+			FGameplayTag ActionSprintTag = FGameplayTag::RequestGameplayTag("Ability.Action.Melee");
+
+			//The client ask if to activate ability with the corresponding tag.
+			ASC->TryActivateAbilitiesByTag(FGameplayTagContainer(ActionSprintTag));
 		}
 	}
 }
@@ -300,3 +496,26 @@ bool AOnMUECharacter::HasStateTag(FGameplayTag TagToCheck) const
 	}
 	return false;
 }
+
+void AOnMUECharacter::BindAttributeCallbacks(UAbilitySystemComponent* ASC)
+{
+	if (!ASC) return;
+
+	// 1. Suscripción reactiva al cambio de Salud
+	ASC->GetGameplayAttributeValueChangeDelegate(UUOnlineAttributeSet::GetHealthAttribute())
+		.AddLambda([this, ASC](const FOnAttributeChangeData& Data)
+		{
+			const float MaxHealth = ASC->GetNumericAttribute(UUOnlineAttributeSet::GetMaxHealthAttribute());
+			OnHealthChanged.Broadcast(Data.NewValue, MaxHealth);
+		});
+
+	// 2. Suscripción reactiva al cambio de Armadura
+	ASC->GetGameplayAttributeValueChangeDelegate(UUOnlineAttributeSet::GetArmorAttribute())
+		.AddLambda([this](const FOnAttributeChangeData& Data)
+		{
+			OnArmorChanged.Broadcast(Data.NewValue, 100.0f);
+		});
+
+}
+
+

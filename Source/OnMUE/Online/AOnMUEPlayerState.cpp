@@ -2,7 +2,7 @@
 
 
 #include "Online/AOnMUEPlayerState.h"
-
+#include "Net/UnrealNetwork.h"
 #include "UOnlineAttributeSet.h"
 
 AAOnMUEPlayerState::AAOnMUEPlayerState()
@@ -28,6 +28,36 @@ AAOnMUEPlayerState::AAOnMUEPlayerState()
 UAbilitySystemComponent* AAOnMUEPlayerState::GetAbilitySystemComponent() const
 {
 	return AbilitySystemComponent;
+}
+
+void AAOnMUEPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(AAOnMUEPlayerState, Kills);
+	DOREPLIFETIME(AAOnMUEPlayerState, Deaths);
+
+}
+
+void AAOnMUEPlayerState::AddKill(int32 ScoreAmount)
+{
+	if (!HasAuthority())return;
+	Kills ++;
+	SetScore(GetScore() + ScoreAmount);
+	OnRep_Stats();
+}
+
+void AAOnMUEPlayerState::AddDeath()
+{
+	if (!HasAuthority())return;
+	Deaths++;
+	OnRep_Stats();
+
+}
+
+void AAOnMUEPlayerState::OnRep_Stats()
+{
+	OnStatsUpdated.Broadcast();
 }
 
 

@@ -6,6 +6,7 @@
 #include "GameFramework/Character.h"
 #include "Logging/LogMacros.h"
 #include "Data/IAimSource.h"
+#include "AbilitySystemInterface.h"
 #include "GameplayTagContainer.h"
 #include "OnMUECharacter.generated.h"
 
@@ -17,11 +18,13 @@ struct FInputActionValue;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
 
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnAttributeChangedSignature, float, NewValue, float, MaxValue);
+
 /**
  *  A basic first person character
  */
 UCLASS(abstract)
-class AOnMUECharacter : public ACharacter, public IAimSource
+class AOnMUECharacter : public ACharacter, public IAimSource, public IAbilitySystemInterface
 {
 	GENERATED_BODY()
 
@@ -57,6 +60,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Input")
 	class UInputAction* SprintInputAction;
 
+	UPROPERTY(EditAnywhere, Category="Input")
+	class UInputAction* MeleeAction;
+
 	
 public:
 	AOnMUECharacter();
@@ -67,6 +73,21 @@ public:
 	virtual FVector GetAimOrigin() const override;
 
 	virtual FVector GetAimDirection() const override;
+
+	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Abilities")
+	TArray<TSubclassOf<class UGameplayAbility>> DefaultAbilities;
+
+	UPROPERTY(BlueprintAssignable, Category = "GAS|UI")
+	FOnAttributeChangedSignature OnHealthChanged;
+	
+	UPROPERTY(BlueprintAssignable, Category = "GAS|UI")
+	FOnAttributeChangedSignature OnArmorChanged;
+
+	UFUNCTION(BlueprintCallable, Category = "GAS|UI")
+	void BroadcastInitialAttributes();
+
 
 protected:
 
@@ -106,12 +127,30 @@ protected:
 	void StopSprinting();
 
 	UFUNCTION(BlueprintCallable, Category="Input")
+	void DoMelee();
+
+	UFUNCTION(BlueprintCallable, Category="Input")
 	bool HasStateTag(FGameplayTag TagToCheck) const;
+
+	void BindAttributeCallbacks(UAbilitySystemComponent* ASC);
 
 protected:
 
 	/** Set up input action bindings */
 	virtual void SetupPlayerInputComponent(UInputComponent* InputComponent) override;
+
+	bool bIsDead = false;
+
+	bool bIsSprinting = false;
+
+	UPROPERTY(EditDefaultsOnly,  Category="Respawn")
+	float RespawnDelay = 3.0f;
+
+	FTimerHandle RespawnTimerHandle;
+
+	void RespawnPlayer();
+
+	void ResetAttributesForRespawn();
 	
 
 public:
@@ -129,10 +168,23 @@ public:
 	virtual void PossessedBy(AController* NewController) override;
 
 	void InitAbilityActorInfo();
+
+	UFUNCTION(BlueprintCallable, Category="State")
+	void ToggleStun(bool bIsStunned);
+
+	void HandleDeath();
 	
+	UFUNCTION(NetMulticast, Reliable)
+	void Multicast_OnDeath();
+
+	UFUNCTION(BlueprintPure, Category="Combat")
+	bool IsDead() const{ return bIsDead; };
+
 private:
 	//Tag Cache
 	FGameplayTag SprintingTag;
+
+	FGameplayTag StunnedTag; //new tag for the stuned debuff.
 
 };
 

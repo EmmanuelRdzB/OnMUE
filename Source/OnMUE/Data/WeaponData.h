@@ -4,11 +4,16 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "GameplayEffect.h"
 #include "WeaponData.generated.h"
 
 /**
  * 
  */
+
+class UGameplayEffect;
+class UGameplayAbility;
+class USkeletalMeshComponent;
 
 UENUM(BlueprintType)
 enum class EWeaponType : uint8
@@ -29,6 +34,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Settings")
 	EWeaponType WeaponType;
 
+	//Skeletal mesh 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Mesh")
+	TObjectPtr<USkeletalMesh> SkeletalMesh;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Statistics")
 	float BaseDamage;
 
@@ -36,5 +45,19 @@ public:
 	float FireRate;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Statistics")
-	int32 Magsize;
+	int32 MaxClipAmmo = 30;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Statistics")
+	int32 MaxReservedAmmo = 90;
+
+	//Gameplay effects, abilities and tags
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon|GAS")
+	TArray<TSubclassOf<UGameplayAbility>> WeaponAbilities;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects")
+	TSubclassOf<UGameplayEffect> DamageEffect;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon|GAS")
+	FGameplayTag WeaponTypeTag;
+
 };

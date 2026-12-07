@@ -42,6 +42,10 @@ public:
 	FGameplayAttributeData Stamina;
 	ATTRIBUTE_ACCESSORS(UUOnlineAttributeSet, Stamina)
 
+	UPROPERTY(ReplicatedUsing = OnRep_Armor, BlueprintReadOnly, category = "attributes")
+	FGameplayAttributeData Armor;
+	ATTRIBUTE_ACCESSORS(UUOnlineAttributeSet, Armor)
+
 protected:
 
 	UFUNCTION()
@@ -52,5 +56,12 @@ protected:
 
 	UFUNCTION()
 	virtual void OnRep_Stamina(const FGameplayAttributeData& OldStamina);
+
+	UFUNCTION()
+	virtual void OnRep_Armor(const FGameplayAttributeData& OldArmor);
+
+	virtual void PreAttributeChange(const FGameplayAttribute& Attribute, float& NewValue) override;
+
+	virtual void PostGameplayEffectExecute(const struct FGameplayEffectModCallbackData& Data) override;
 	
 };
