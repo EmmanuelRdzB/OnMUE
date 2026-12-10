@@ -80,32 +80,39 @@ void UUOnlineAttributeSet::PostGameplayEffectExecute(const struct FGameplayEffec
 		{
 			AActor* TargetActor = Data.Target.AbilityActorInfo.IsValid() ? Data.Target.AbilityActorInfo->AvatarActor.Get() : nullptr;
 			AOnMUECharacter* Victim = Cast<AOnMUECharacter>(TargetActor);
+			
+					 if (Victim && !Victim->IsDead())
+					 {
+					 	AAOnMUEPlayerState* KillerPS = nullptr;
+					 	//Get the ASC from the killer directly from the EffectContext
+					 	if (UAbilitySystemComponent* SourceASC = Data.EffectSpec.GetContext().GetOriginalInstigatorAbilitySystemComponent())
+					 	{
+					 		KillerPS = Cast<AAOnMUEPlayerState>(SourceASC->GetOwnerActor());
+					 	}
 
-			if (Victim && !Victim->IsDead())
-			{
-				//Get the killer from the Effectcontext
-				AActor* InstigatorActor = Data.EffectSpec.GetContext().GetInstigator();
-				APawn* KillerPawn = Cast<APawn>(InstigatorActor);
 
-				if (AAOnMUEPlayerState* VictimPS = Victim->GetPlayerState<AAOnMUEPlayerState>())
-				{
-					VictimPS->AddDeath();
-					//Add kill only if the killer is another player
-					if (KillerPawn && KillerPawn->GetPlayerState() != VictimPS)
-					{
-						if (AAOnMUEPlayerState* KillerPS = KillerPawn->GetPlayerState<AAOnMUEPlayerState>())
-						{
-							KillerPS->AddKill();
-						}
-					}
-				}
-				Victim->HandleDeath();
-			}
+					 	// Check if the instigator is Pawn/Character
+					 	if (!KillerPS)
+					 	{
+					 		if (APawn* KillerPawn = Cast<APawn>(Data.EffectSpec.GetContext().GetInstigator()))
+					 		{
+					 			KillerPS = KillerPawn->GetPlayerState<AAOnMUEPlayerState>();
+					 		}
+					 	}
 
-			/*if (AOnMUECharacter* TargetCharacter = Cast<AOnMUECharacter>(TargetActor))
-			{
-				TargetCharacter->HandleDeath();
-			}*/
+
+					 	if (AAOnMUEPlayerState* VictimPS = Victim->GetPlayerState<AAOnMUEPlayerState>())
+					 	{
+					 		VictimPS->AddDeath();
+
+
+					 		if (KillerPS && KillerPS != VictimPS)
+					 		{
+					 			KillerPS->AddKill(100);
+					 		}
+					 	}
+					 	Victim->HandleDeath();
+					 }
 		}
 	}
 }

@@ -32,4 +32,8 @@ public:
 
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
 	int32 RemainingMatchSeconds = 180;
+
+	UFUNCTION(BlueprintCallable, Category = "Scoreboard")
+	TArray<AAOnMUEPlayerState*> GetSortedPlayerStates() const;
+
 };
